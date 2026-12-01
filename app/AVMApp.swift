@@ -246,6 +246,33 @@ struct AVMApp: App {
                 Button("USB Helper: Unregister") {
                     USBHelperClient.shared.unregister()
                 }
+                // Claim USB Accessory test (Handoff 68): listen for one
+                // device at a time, and stop. Nothing listens at launch.
+                if #available(macOS 27.0, *) {
+                    Divider()
+                    Button("Grant Test: Listen for a USB Device") {
+                        AccessoryGrantTest.chooseDeviceToListen()
+                    }
+                    Button("Grant Test: Stop Listening") {
+                        AccessoryGrantTest.chooseDeviceToStop()
+                    }
+                    Button("Grant Test: Status") {
+                        AccessoryGrantTest.speakStatus()
+                    }
+                    // Handoff 69: can a running child use a later grant?
+                    Button("Grant Test: Start Child Tool") {
+                        AccessoryGrantTest.startChildTool()
+                    }
+                    Button("Grant Test: Child Tool Probe") {
+                        AccessoryGrantTest.probeInChild()
+                    }
+                    Button("Grant Test: Send Grants to Child Tool") {
+                        AccessoryGrantTest.sendGrantsToChild()
+                    }
+                    Button("Grant Test: Stop Child Tool") {
+                        AccessoryGrantTest.stopChildTool()
+                    }
+                }
             }
             #endif
             CommandMenu("Virtual Machine") {
@@ -285,15 +312,19 @@ struct AVMApp: App {
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
 
-                Divider()
+                // Hidden while the old USB path is off (macOS 27 Debug
+                // builds, Handoff 68).
+                if USBRedirectController.legacyPathActive {
+                    Divider()
 
-                Button("Attach USB Device…") {
-                    AVMLog.write("AVM: Attach USB Device menu — posting request to ContentView.", category: "USBHelper")
-                    NotificationCenter.default.post(name: .avmAttachUSBFromMenu, object: nil)
-                }
-                Button("Detach USB Device…") {
-                    AVMLog.write("AVM: Detach USB Device menu — posting request to ContentView.", category: "USBHelper")
-                    NotificationCenter.default.post(name: .avmDetachUSBFromMenu, object: nil)
+                    Button("Attach USB Device…") {
+                        AVMLog.write("AVM: Attach USB Device menu — posting request to ContentView.", category: "USBHelper")
+                        NotificationCenter.default.post(name: .avmAttachUSBFromMenu, object: nil)
+                    }
+                    Button("Detach USB Device…") {
+                        AVMLog.write("AVM: Detach USB Device menu — posting request to ContentView.", category: "USBHelper")
+                        NotificationCenter.default.post(name: .avmDetachUSBFromMenu, object: nil)
+                    }
                 }
 
                 Divider()
