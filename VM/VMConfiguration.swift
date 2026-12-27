@@ -75,6 +75,14 @@ struct VMConfiguration: Identifiable, Codable, Hashable {
     /// usesSecureBootFirmware, never directly.
     var firmwareGeneration: Int?
 
+    // MARK: - Microphone (issue 12, 2026-12-27)
+
+    /// true lets programs in this VM use the Mac's microphone. nil means
+    /// off, so every existing VM stays off until the user turns it on.
+    /// Optional for the reason at the top of this file. Read it through
+    /// allowsMicrophone, never directly.
+    var microphoneEnabled: Bool?
+
     // MARK: - Defaults
 
     init(
@@ -89,7 +97,8 @@ struct VMConfiguration: Identifiable, Codable, Hashable {
         usbMode: String? = nil,
         usbRememberedDevices: [RememberedUSBDevice]? = nil,
         guestOSName: String? = nil,
-        firmwareGeneration: Int? = nil
+        firmwareGeneration: Int? = nil,
+        microphoneEnabled: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -103,7 +112,16 @@ struct VMConfiguration: Identifiable, Codable, Hashable {
         self.usbRememberedDevices = usbRememberedDevices
         self.guestOSName = guestOSName
         self.firmwareGeneration = firmwareGeneration
+        self.microphoneEnabled = microphoneEnabled
     }
+}
+
+// MARK: - Microphone
+
+extension VMConfiguration {
+    /// The user's choice for this VM. macOS's own permission is separate:
+    /// see MicrophoneAccess.
+    var allowsMicrophone: Bool { microphoneEnabled ?? false }
 }
 
 // MARK: - Firmware

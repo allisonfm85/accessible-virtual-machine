@@ -905,7 +905,7 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/allisonfm85/CocoaSpice";
 			requirement = {
-				branch = "avm-initial-fill";
+				branch = "microphone-switch";
 				kind = branch;
 			};
 		};

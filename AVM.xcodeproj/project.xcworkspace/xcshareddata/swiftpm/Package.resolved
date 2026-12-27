@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/allisonfm85/CocoaSpice",
       "state" : {
-        "branch" : "avm-initial-fill",
-        "revision" : "8b41a9af91eef3bd5dbc14b85a34470ad3903541"
+        "branch" : "microphone-switch",
+        "revision" : "694fe041d7e87074f45d299198487a0ebcd9d7c5"
       }
     },
     {

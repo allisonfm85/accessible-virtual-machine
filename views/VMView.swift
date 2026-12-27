@@ -548,6 +548,7 @@ struct VMView: View {
     var body: some View {
         ZStack {
             SPICEDisplayView(spiceSocketPath: session.spiceSocketPath,
+                             vmID: session.configuration.id,
                              focusLock: focusLock)
                 .ignoresSafeArea()
             VStack {
@@ -621,6 +622,7 @@ struct VMView: View {
 // MARK: - NSViewRepresentable
 struct SPICEDisplayView: NSViewRepresentable {
     let spiceSocketPath: String
+    let vmID: UUID
     let focusLock: FocusLockManager
 
     func makeCoordinator() -> SPICECoordinator {
@@ -635,7 +637,7 @@ struct SPICEDisplayView: NSViewRepresentable {
         mtkView.isPaused = false
         mtkView.enableSetNeedsDisplay = false
         mtkView.coordinator = context.coordinator
-        context.coordinator.attach(mtkView: mtkView, socketPath: spiceSocketPath)
+        context.coordinator.attach(mtkView: mtkView, socketPath: spiceSocketPath, vmID: vmID)
         return mtkView
     }
 
@@ -907,6 +909,7 @@ final class SPICECoordinator: NSObject, CSConnectionDelegate {
     private let focusLock: FocusLockManager
 
     private var lockCancellable: AnyCancellable?
+    private var microphoneCancellable: AnyCancellable?
     private var previousModifiers: NSEvent.ModifierFlags = []
     private var capsLockEngaged: Bool = false
 
@@ -980,7 +983,7 @@ final class SPICECoordinator: NSObject, CSConnectionDelegate {
     var isLocked: Bool { focusLock.isLocked }
 
     // MARK: Setup
-    func attach(mtkView: MTKView, socketPath: String) {
+    func attach(mtkView: MTKView, socketPath: String, vmID: UUID) {
         self.mtkView = mtkView
 
         lockCancellable = focusLock.$isLocked
@@ -1077,12 +1080,29 @@ final class SPICECoordinator: NSObject, CSConnectionDelegate {
         // thread (and QMP-based Stop) alive when that happens.
         conn.audioEnabled = true
         self.connection = conn
+        followMicrophoneSetting(vmID: vmID)
 
         guard conn.connect() else {
             avmPublicLog("CSConnection.connect() returned false for socket: \(socketPath)")
             return
         }
         avmPublicLog("SPICE connection initiated.")
+    }
+
+    /// MICROPHONE (issue 12): opens or closes CocoaSpice's microphone switch
+    /// from this VM's SAVED settings, now and whenever they are saved, so a
+    /// change in Settings applies to the running guest right away. Needs both
+    /// the setting and macOS's permission; see MicrophoneAccess. If the store
+    /// isn't there the switch stays closed, which is its default.
+    private func followMicrophoneSetting(vmID: UUID) {
+        microphoneCancellable = VMStore.shared?.$configurations
+            .map { $0.first(where: { $0.id == vmID })?.allowsMicrophone ?? false }
+            .removeDuplicates()
+            .sink { [weak self] allowed in
+                let authorized = MicrophoneAccess.isAuthorized
+                avmPublicLog("microphone: setting \(allowed ? "on" : "off"), macOS permission \(authorized ? "granted" : "not granted")")
+                self?.connection?.microphoneEnabled = allowed && authorized
+            }
     }
 
     func disconnect() {
@@ -1117,6 +1137,8 @@ final class SPICECoordinator: NSObject, CSConnectionDelegate {
 
         lockCancellable?.cancel()
         lockCancellable = nil
+        microphoneCancellable?.cancel()
+        microphoneCancellable = nil
 
         // POINTER CONFINEMENT: restore before anything else can fail — plain
         // CG/AppKit calls, cannot block; idempotent when already restored.

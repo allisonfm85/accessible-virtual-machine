@@ -21,6 +21,9 @@ import SwiftUI
 ///     the configuration. "USB changes apply right away" holds only because
 ///     the hot-plug watcher reads the SAVED configuration at each plug-in,
 ///     never a copy taken when the VM started. Keep it that way.
+///   - Microphone (issue 12): saved with the configuration. VMView watches
+///     the saved value, so it applies right away. macOS's permission is
+///     asked for on Save, and a refusal saves nothing.
 ///   - Shared folder: REMOVED. Nothing in AVM ever read it, so choosing a
 ///     folder "saved" and Windows never saw it. A path already saved stays in
 ///     the configuration, untouched, for when the feature exists.
@@ -116,6 +119,7 @@ struct SettingsView: View {
     @State private var saveMessage: String? = nil
     @State private var usbMode: USBPlugMode = .ask
     @State private var rememberedDevices: [RememberedUSBDevice] = []
+    @State private var microphoneOn: Bool = false
 
     // MARK: - Body
 
@@ -205,6 +209,9 @@ struct SettingsView: View {
                 .padding(.horizontal)
             }
 
+            // Microphone
+            microphoneSection
+
             // USB Devices
             usbSection
 
@@ -233,6 +240,24 @@ struct SettingsView: View {
                 isFirstFieldFocused = true
             }
         }
+    }
+
+    // MARK: - Microphone Section
+
+    private var microphoneSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Microphone")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Toggle("Let \(guest) use the Mac's microphone", isOn: $microphoneOn)
+                .toggleStyle(.checkbox)
+            Text("While this is on, any program in \(guest) can listen through the input chosen in the Mac's Sound settings. macOS asks for your permission the first time.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal)
     }
 
     // MARK: - USB Section
@@ -303,6 +328,7 @@ struct SettingsView: View {
         diskSizeGB = saved.diskSizeGB
         usbMode = saved.effectiveUSBMode
         rememberedDevices = saved.usbRememberedDevices ?? []
+        microphoneOn = saved.allowsMicrophone
     }
 
     // MARK: - Save Settings
@@ -324,6 +350,21 @@ struct SettingsView: View {
         let growTo: Int? = (!isRunning && diskSizeGB > currentDiskGB) ? diskSizeGB : nil
 
         Task { @MainActor in
+            // MICROPHONE: macOS's permission comes first, before the disk
+            // grows, so a refusal really does mean nothing was saved.
+            if microphoneOn && !saved.allowsMicrophone {
+                let granted = await MicrophoneAccess.request()
+                if !granted {
+                    let message = "Nothing was saved. " + MicrophoneAccess.blockedMessage(
+                        guest: guest,
+                        next: "Then save these settings again.")
+                    validationErrors = [message]
+                    Announcer.shared.announce(message, tone: .failure)
+                    isSaving = false
+                    return
+                }
+            }
+
             if let growTo {
                 do {
                     let diskPath = try vmStore.vmDirectoryURL(for: configuration)
@@ -347,13 +388,14 @@ struct SettingsView: View {
             }
             updated.usbMode = usbMode.rawValue
             updated.usbRememberedDevices = rememberedDevices.isEmpty ? nil : rememberedDevices
+            updated.microphoneEnabled = microphoneOn ? true : nil
             vmStore.save(updated)
 
             let message: String
             if let growTo {
                 message = savedDiskMessage(growTo)
             } else if isRunning {
-                message = "Settings saved. USB changes apply right away. Other changes take effect after you restart \(guest)."
+                message = "Settings saved. USB and microphone changes apply right away. Other changes take effect after you restart \(guest)."
             } else {
                 message = "Settings saved. Changes take effect the next time you start \(guest)."
             }
