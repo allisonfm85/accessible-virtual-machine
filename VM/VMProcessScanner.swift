@@ -317,8 +317,8 @@ nonisolated enum VMProcessScanner {
 
     /// Paths of QEMU's QMP sockets. A -qmp names a chardev ("chardev:ID");
     /// the matching "-chardev socket,id=ID,path=..." holds the path. AVM
-    /// starts two (qmp.sock and the diagnostic qmp2.sock), so if one is
-    /// busy the other can be tried.
+    /// starts three (qmp.sock, the diagnostic qmp2.sock and
+    /// qmp-events.sock), so if one is busy another can be tried.
     private static func qmpSocketPaths(in args: [String]) -> [String] {
         var qmpChardevIDs: [String] = []
         for (i, arg) in args.enumerated() where arg == "-qmp" && i + 1 < args.count {

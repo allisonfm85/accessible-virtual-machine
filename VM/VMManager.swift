@@ -246,15 +246,6 @@ private struct QMPError: Decodable {
     let error: ErrorDetail
 }
 
-private struct QMPEvent: Decodable {
-    let event: String
-    let timestamp: QMPTimestamp?
-    struct QMPTimestamp: Decodable {
-        let seconds: Int
-        let microseconds: Int
-    }
-}
-
 private struct AnyCodable: Decodable {
     let value: Any
     init(from decoder: Decoder) throws {
@@ -949,13 +940,14 @@ final class VMManager: ObservableObject {
         let spicePath = socketDir.appendingPathComponent("spice.sock").path
         let qmpPath   = socketDir.appendingPathComponent("qmp.sock").path
         let qmp2Path  = socketDir.appendingPathComponent("qmp2.sock").path
+        let eventsPath = socketDir.appendingPathComponent("qmp-events.sock").path
         let tpmPath   = socketDir.appendingPathComponent("tpm.sock").path
         spiceSocketPath = spicePath
         avmLog("startVM: QMP socket path: \(qmpPath)")
         avmLog("startVM: diagnostic QMP socket path: \(qmp2Path)")
         avmLog("startVM: SPICE socket path: \(spicePath)")
 
-        for path in [spicePath, qmpPath, qmp2Path, tpmPath] {
+        for path in [spicePath, qmpPath, qmp2Path, eventsPath, tpmPath] {
             try? FileManager.default.removeItem(atPath: path)
         }
 
@@ -975,6 +967,7 @@ final class VMManager: ObservableObject {
             spiceSocketPath: spicePath,
             qmpSocketPath: qmpPath,
             diagnosticQMPSocketPath: qmp2Path,
+            eventsQMPSocketPath: eventsPath,
             tpmArguments: tpmArgs,
             runtimeDir: runtimeDir,
             attachInstallMedia: !installComplete
@@ -997,7 +990,10 @@ final class VMManager: ObservableObject {
 
         state = .running
         appendConsole("AVM: VM is running.\n")
-        beginQMPEventMonitoring()
+        QMPEventListener.listen(
+            path: eventsPath,
+            onEvent: { [weak self] name in self?.handleQEMUEvent(name) },
+            onNote: { note in avmLog("QMPEventListener: \(note)") })
 
         // Tap Enter across the boot window to satisfy Windows' "Press any key to
         // boot from CD or DVD..." prompt (REQUIRED — see startBootKeypressTask).
@@ -1675,6 +1671,7 @@ final class VMManager: ObservableObject {
         spiceSocketPath: String,
         qmpSocketPath: String,
         diagnosticQMPSocketPath: String,
+        eventsQMPSocketPath: String,
         tpmArguments: [String],
         runtimeDir: URL,
         attachInstallMedia: Bool
@@ -1971,6 +1968,11 @@ final class VMManager: ObservableObject {
         args += ["-chardev", "socket,id=char-qmp2,path=\(diagnosticQMPSocketPath),server=on,wait=off"]
         args += ["-qmp", "chardev:char-qmp2"]
         avmLog("buildQEMUArguments: diagnostic QMP socket -> \(diagnosticQMPSocketPath)")
+
+        // EVENTS QMP SOCKET (2026-12-27, issue 12): QMPEventListener's, for
+        // hearing that the guest restarted. Nothing sends commands on it.
+        args += ["-chardev", "socket,id=char-qmp-events,path=\(eventsQMPSocketPath),server=on,wait=off"]
+        args += ["-qmp", "chardev:char-qmp-events"]
 
         args += tpmArguments
         // Windows keeps the hardware clock in local time; Linux keeps it in
@@ -2499,9 +2501,9 @@ final class VMManager: ObservableObject {
         try await sendRawQMPCommand(commandString)
         // Asynchronous events share this socket and can arrive ahead of
         // the reply: RESET after system_reset, DEVICE_DELETED after a
-        // USB device_del. There is no event reader (see
-        // beginQMPEventMonitoring), so skip event lines here, or the
-        // next command would read the wrong line as its reply.
+        // USB device_del. QMPEventListener hears them on
+        // its own socket, so skip event lines here, or the next command
+        // would read the wrong line as its reply.
         // (2026-09-12, USB helper increment 1b.)
         var responseData = try await readQMPLine()
         while let object = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any],
@@ -2559,45 +2561,18 @@ final class VMManager: ObservableObject {
         }
     }
 
-    // MARK: - QMP Event Monitoring
+    // MARK: - QMP Events
 
-    private func beginQMPEventMonitoring() {
-        // Intentionally a no-op: a separate background reader on the same QMP fd
-        // would race readQMPLine in sendQMPCommand and steal command responses
-        // (which desynced the protocol and broke the boot keypress sends). The
-        // single-reader model lives in sendQMPCommand. Async events (RESET etc.)
-        // are not surfaced live; install progress is detected via disk growth.
-        // (Next phase: a single dedicated QMP reader that demuxes events vs.
-        // command responses would restore live event handling safely.)
-        //
-        // CONSEQUENCE (noted 2026-07-26): handleQMPLine below therefore has NO
-        // CALLERS. It reads like live event handling and is not. Left in place
-        // deliberately as the shape the future demuxing reader will use, but do
-        // not mistake it for running code — same trap as KeyboardInterceptor
-        // (Handoff 18 §1), caught here before it could mislead anyone.
-    }
-
-    @MainActor
-    private func handleQMPLine(_ data: Data) {
-        guard let event = try? JSONDecoder().decode(QMPEvent.self, from: data) else { return }
-        avmLog("QMP event: \(event.event)")
-        appendConsole("AVM: QMP event: \(event.event)\n")
-        switch event.event {
-        case "SHUTDOWN":
-            appendConsole("AVM: Guest issued a shutdown.\n")
-        case "RESET":
+    /// What QEMU reports on its own, heard by QMPEventListener on a socket of
+    /// its own. Only RESET is acted on: the guest restarted, or AVM's Reset
+    /// was used. The others are logged. (This replaced event code that
+    /// had no callers.)
+    private func handleQEMUEvent(_ name: String) {
+        guard name != "RTC_CHANGE" else { return }
+        avmLog("QMP event: \(name)")
+        if name == "RESET" {
             appendConsole("AVM: VM reset (rebooting).\n")
             MicrophoneControl.shared.guestRestarted()
-        case "POWERDOWN":
-            appendConsole("AVM: Guest requested power-down.\n")
-        case "SUSPEND":
-            if case .running = state { state = .paused }
-        case "RESUME":
-            if case .paused = state { state = .running }
-        case "GUEST_PANICKED":
-            state = .error("The guest OS encountered a fatal error (GUEST_PANICKED).")
-        default:
-            break
         }
     }
 
@@ -2840,7 +2815,7 @@ final class VMManager: ObservableObject {
         if let dir = vmSocketDir {
             // Ports 5 through 8 are the free root ports on the p2=8,p3=8 map.
             let usbRedirSockets = (5...8).map { VMManager.usbRedirSocketName(port: $0) }
-            for name in ["spice.sock", "qmp.sock", "qmp2.sock", "tpm.sock"] + usbRedirSockets {
+            for name in ["spice.sock", "qmp.sock", "qmp2.sock", "qmp-events.sock", "tpm.sock"] + usbRedirSockets {
                 try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
             }
         }
