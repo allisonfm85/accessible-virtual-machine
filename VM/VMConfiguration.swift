@@ -77,12 +77,16 @@ struct VMConfiguration: Identifiable, Codable, Hashable {
 
     // MARK: - Microphone (issue 12, 2026-12-27)
 
-    /// true turns the microphone on each time this VM starts, and leaves it
-    /// on when the guest restarts. nil means it goes off each time.
+    /// true brings the microphone back the way the user left it, on or off,
+    /// when this VM starts or restarts. nil means it goes off each time.
     /// Optional for the reason at the top of this file. Read it through
-    /// keepsMicrophoneOn, never directly. The microphone itself is turned on
+    /// remembersMicrophone, never directly. The microphone itself is turned on
     /// and off by MicrophoneControl.
     var microphoneStaysOn: Bool?
+
+    /// How the user left the microphone: true for on, nil for off. Written
+    /// only by MicrophoneControl, and used only when remembersMicrophone.
+    var microphoneLeftOn: Bool?
 
     // MARK: - Defaults
 
@@ -99,7 +103,8 @@ struct VMConfiguration: Identifiable, Codable, Hashable {
         usbRememberedDevices: [RememberedUSBDevice]? = nil,
         guestOSName: String? = nil,
         firmwareGeneration: Int? = nil,
-        microphoneStaysOn: Bool? = nil
+        microphoneStaysOn: Bool? = nil,
+        microphoneLeftOn: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -114,13 +119,14 @@ struct VMConfiguration: Identifiable, Codable, Hashable {
         self.guestOSName = guestOSName
         self.firmwareGeneration = firmwareGeneration
         self.microphoneStaysOn = microphoneStaysOn
+        self.microphoneLeftOn = microphoneLeftOn
     }
 }
 
 // MARK: - Microphone
 
 extension VMConfiguration {
-    var keepsMicrophoneOn: Bool { microphoneStaysOn ?? false }
+    var remembersMicrophone: Bool { microphoneStaysOn ?? false }
 }
 
 // MARK: - Firmware

@@ -12,7 +12,7 @@ import AVFoundation
 ///
 /// TWO GATES, both closed by default:
 ///   1. The user's choice (MicrophoneControl), off each time the guest
-///      starts unless its Settings say to keep it on.
+///      starts unless its Settings say to remember it.
 ///   2. macOS's permission, asked for here and nowhere else.
 /// CocoaSpice's microphoneEnabled switch opens only when both are open. While
 /// it is closed, AVM never opens the microphone and the guest records

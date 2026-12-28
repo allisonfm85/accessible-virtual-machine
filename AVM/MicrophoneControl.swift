@@ -13,9 +13,11 @@ import Combine
 /// off and with the keyboard in Windows.
 ///
 /// OFF BY DEFAULT, EVERY TIME. The microphone goes off whenever the guest
-/// stops, starts or restarts, unless the user checked "Keep the microphone on
-/// when Windows restarts" in that VM's Settings. When that turns it on, AVM
-/// says so, so it's never on without the user knowing.
+/// stops, starts or restarts, unless the user checked "Remember whether the
+/// microphone is on when Windows restarts" in that VM's Settings. Then it
+/// comes back the way the user left it: on if it was on, off if it was off.
+/// The box never turns it on by itself. When AVM brings it back on, it says
+/// so, so it's never on without the user knowing.
 ///
 /// THE SHORTCUT: Control-Command-M was the first idea, but Windows receives
 /// that as Control-Windows-M, which opens Magnifier's settings. With Shift
@@ -70,6 +72,7 @@ final class MicrophoneControl: ObservableObject {
     private func turnOff(why: String) {
         guard isOn else { return }
         isOn = false
+        saveLeftOn(false)
         AVMLog.write("MicrophoneControl: off (\(why))")
         Announcer.shared.announce("Microphone off", tone: .info)
     }
@@ -99,6 +102,7 @@ final class MicrophoneControl: ObservableObject {
             return
         }
         isOn = true
+        saveLeftOn(true)
         AVMLog.write("MicrophoneControl: on (\(why))")
         Announcer.shared.announce("Microphone on", tone: .info)
     }
@@ -112,13 +116,18 @@ final class MicrophoneControl: ObservableObject {
             guard runningVMID == nil, let vmID else { return }
             runningVMID = vmID
             registerHotKey()
-            if keepsOn(vmID) {
-                Task { await turnOn(why: "kept on across restarts") }
+            if remembers(vmID) && saved(vmID)?.microphoneLeftOn == true {
+                Task { await turnOn(why: "it was on when the guest last ran") }
+            } else {
+                saveLeftOn(false)
             }
         case .starting, .stopped, .error:
             // Silent: AVM already says that the guest stopped.
             if isOn { AVMLog.write("MicrophoneControl: off (the VM is no longer running)") }
             isOn = false
+            // Not remembered, so it counts as off from here on, even if the
+            // box is checked before the next start.
+            if let vmID = runningVMID, !remembers(vmID) { saveLeftOn(false) }
             runningVMID = nil
             unregisterHotKey()
         case .stopping:
@@ -126,15 +135,29 @@ final class MicrophoneControl: ObservableObject {
         }
     }
 
-    /// The guest restarted itself. QEMU keeps running, so no state changes.
+    /// The guest restarted itself. QEMU keeps running, so no state changes,
+    /// and a remembered microphone simply stays as it is.
     func guestRestarted() {
-        guard let vmID = runningVMID, !keepsOn(vmID) else { return }
+        guard let vmID = runningVMID, !remembers(vmID) else { return }
         turnOff(why: "the guest restarted")
     }
 
     /// Read from the saved settings each time, never from a copy.
-    private func keepsOn(_ vmID: UUID) -> Bool {
-        VMStore.shared?.configurations.first(where: { $0.id == vmID })?.keepsMicrophoneOn ?? false
+    private func saved(_ vmID: UUID) -> VMConfiguration? {
+        VMStore.shared?.configurations.first(where: { $0.id == vmID })
+    }
+
+    private func remembers(_ vmID: UUID) -> Bool {
+        saved(vmID)?.remembersMicrophone ?? false
+    }
+
+    /// Saved at every change, whether or not the box is checked, so checking
+    /// it while the microphone is on remembers that it's on.
+    private func saveLeftOn(_ on: Bool) {
+        guard let vmID = runningVMID, var configuration = saved(vmID),
+              (configuration.microphoneLeftOn ?? false) != on else { return }
+        configuration.microphoneLeftOn = on ? true : nil
+        VMStore.shared?.save(configuration)
     }
 
     // MARK: - Control-Shift-Command-M

@@ -21,10 +21,10 @@ import SwiftUI
 ///     the configuration. "USB changes apply right away" holds only because
 ///     the hot-plug watcher reads the SAVED configuration at each plug-in,
 ///     never a copy taken when the VM started. Keep it that way.
-///   - Microphone (issue 12): only whether it stays on across restarts.
-///     Turning it on and off is MicrophoneControl's menu item and shortcut.
-///     MicrophoneControl reads the saved value at each start and restart.
-///     macOS's permission is asked for on Save, and a refusal saves nothing.
+///   - Microphone (issue 12): only whether AVM remembers it across restarts.
+///     Turning it on and off is MicrophoneControl's menu item and shortcut,
+///     and this box never does either. MicrophoneControl reads the saved
+///     value at each start and restart.
 ///   - Shared folder: REMOVED. Nothing in AVM ever read it, so choosing a
 ///     folder "saved" and Windows never saw it. A path already saved stays in
 ///     the configuration, untouched, for when the feature exists.
@@ -120,7 +120,7 @@ struct SettingsView: View {
     @State private var saveMessage: String? = nil
     @State private var usbMode: USBPlugMode = .ask
     @State private var rememberedDevices: [RememberedUSBDevice] = []
-    @State private var microphoneStaysOn: Bool = false
+    @State private var remembersMicrophone: Bool = false
 
     // MARK: - Body
 
@@ -250,9 +250,9 @@ struct SettingsView: View {
             Text("Microphone")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
-            Toggle("Keep the microphone on when \(guest) restarts", isOn: $microphoneStaysOn)
+            Toggle("Remember whether the microphone is on when \(guest) restarts", isOn: $remembersMicrophone)
                 .toggleStyle(.checkbox)
-            Text("The microphone is off each time \(guest) starts, unless you check this. While \(guest) is running, turn it on or off with Let \(guest) Use the Microphone in the Virtual Machine menu, or press Control-Shift-Command-M. \(guest) uses the input chosen in the Mac's Sound settings.")
+            Text("When this is checked, the microphone comes back the way you left it, on or off. When it isn't, the microphone is off each time \(guest) starts. While \(guest) is running, turn it on or off with Let \(guest) Use the Microphone in the Virtual Machine menu, or press Control-Shift-Command-M. \(guest) uses the input chosen in the Mac's Sound settings.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -329,7 +329,7 @@ struct SettingsView: View {
         diskSizeGB = saved.diskSizeGB
         usbMode = saved.effectiveUSBMode
         rememberedDevices = saved.usbRememberedDevices ?? []
-        microphoneStaysOn = saved.keepsMicrophoneOn
+        remembersMicrophone = saved.remembersMicrophone
     }
 
     // MARK: - Save Settings
@@ -351,21 +351,6 @@ struct SettingsView: View {
         let growTo: Int? = (!isRunning && diskSizeGB > currentDiskGB) ? diskSizeGB : nil
 
         Task { @MainActor in
-            // MICROPHONE: macOS's permission comes first, before the disk
-            // grows, so a refusal really does mean nothing was saved.
-            if microphoneStaysOn && !saved.keepsMicrophoneOn {
-                let granted = await MicrophoneAccess.request()
-                if !granted {
-                    let message = "Nothing was saved. " + MicrophoneAccess.blockedMessage(
-                        guest: guest,
-                        next: "Then save these settings again.")
-                    validationErrors = [message]
-                    Announcer.shared.announce(message, tone: .failure)
-                    isSaving = false
-                    return
-                }
-            }
-
             if let growTo {
                 do {
                     let diskPath = try vmStore.vmDirectoryURL(for: configuration)
@@ -389,7 +374,7 @@ struct SettingsView: View {
             }
             updated.usbMode = usbMode.rawValue
             updated.usbRememberedDevices = rememberedDevices.isEmpty ? nil : rememberedDevices
-            updated.microphoneStaysOn = microphoneStaysOn ? true : nil
+            updated.microphoneStaysOn = remembersMicrophone ? true : nil
             vmStore.save(updated)
 
             let message: String
