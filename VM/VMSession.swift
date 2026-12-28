@@ -83,23 +83,7 @@ final class VMSession: ObservableObject {
     // MARK: - Session Control
 
     func start() async throws {
-        await checkMicrophonePermission()
         try await manager.startVM(configuration: configuration)
-    }
-
-    /// The microphone setting is on, but macOS's permission can still be
-    /// missing: turned off in System Settings, or never asked for on this
-    /// Mac. Without this the guest would record silence with no explanation.
-    /// The guest starts either way.
-    private func checkMicrophonePermission() async {
-        guard configuration.allowsMicrophone else { return }
-        let granted = await MicrophoneAccess.request()
-        AVMLog.write("VMSession: microphone setting is on; macOS permission \(granted ? "granted" : "refused")")
-        guard !granted else { return }
-        let guest = configuration.guestOS.displayName
-        Announcer.shared.announce(
-            MicrophoneAccess.blockedMessage(guest: guest, next: "Then restart AVM."),
-            tone: .failure)
     }
 
     func stop() async throws {

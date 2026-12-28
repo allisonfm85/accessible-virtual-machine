@@ -7,7 +7,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>AVM needs local network access so Windows inside your virtual machine can connect to the internet.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>AVM needs the microphone so programs in your virtual machine can hear you. AVM only uses it when you turn it on in that virtual machine's settings.</string>
+	<string>AVM needs the microphone so programs in your virtual machine can hear you. AVM only uses it when you turn it on.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
 	<string>AVM needs access to removable drives so it can send them to your Windows virtual machine.</string>
 	<key>NSUSBDeviceUsageDescription</key>

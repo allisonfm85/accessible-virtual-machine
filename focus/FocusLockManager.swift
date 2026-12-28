@@ -392,8 +392,15 @@ class FocusLockManager: ObservableObject {
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         InstallEventHandler(
             GetApplicationEventTarget(),
-            { _, _, userData -> OSStatus in
-                guard let userData = userData else {
+            { _, event, userData -> OSStatus in
+                // Only this hotkey (id 1). MicrophoneControl has its own
+                // (id 2), and handlers on the same target see every hotkey.
+                var pressed = EventHotKeyID()
+                let status = GetEventParameter(
+                    event, EventParamName(kEventParamDirectObject),
+                    EventParamType(typeEventHotKeyID), nil,
+                    MemoryLayout<EventHotKeyID>.size, nil, &pressed)
+                guard status == noErr, pressed.id == 1, let userData = userData else {
                     return OSStatus(eventNotHandledErr)
                 }
                 let manager = Unmanaged<FocusLockManager>

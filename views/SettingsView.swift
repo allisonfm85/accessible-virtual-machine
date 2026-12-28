@@ -21,9 +21,10 @@ import SwiftUI
 ///     the configuration. "USB changes apply right away" holds only because
 ///     the hot-plug watcher reads the SAVED configuration at each plug-in,
 ///     never a copy taken when the VM started. Keep it that way.
-///   - Microphone (issue 12): saved with the configuration. VMView watches
-///     the saved value, so it applies right away. macOS's permission is
-///     asked for on Save, and a refusal saves nothing.
+///   - Microphone (issue 12): only whether it stays on across restarts.
+///     Turning it on and off is MicrophoneControl's menu item and shortcut.
+///     MicrophoneControl reads the saved value at each start and restart.
+///     macOS's permission is asked for on Save, and a refusal saves nothing.
 ///   - Shared folder: REMOVED. Nothing in AVM ever read it, so choosing a
 ///     folder "saved" and Windows never saw it. A path already saved stays in
 ///     the configuration, untouched, for when the feature exists.
@@ -119,7 +120,7 @@ struct SettingsView: View {
     @State private var saveMessage: String? = nil
     @State private var usbMode: USBPlugMode = .ask
     @State private var rememberedDevices: [RememberedUSBDevice] = []
-    @State private var microphoneOn: Bool = false
+    @State private var microphoneStaysOn: Bool = false
 
     // MARK: - Body
 
@@ -249,9 +250,9 @@ struct SettingsView: View {
             Text("Microphone")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
-            Toggle("Let \(guest) use the Mac's microphone", isOn: $microphoneOn)
+            Toggle("Keep the microphone on when \(guest) restarts", isOn: $microphoneStaysOn)
                 .toggleStyle(.checkbox)
-            Text("While this is on, any program in \(guest) can listen through the input chosen in the Mac's Sound settings. macOS asks for your permission the first time.")
+            Text("The microphone is off each time \(guest) starts, unless you check this. While \(guest) is running, turn it on or off with Let \(guest) Use the Microphone in the Virtual Machine menu, or press Control-Shift-Command-M. \(guest) uses the input chosen in the Mac's Sound settings.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -328,7 +329,7 @@ struct SettingsView: View {
         diskSizeGB = saved.diskSizeGB
         usbMode = saved.effectiveUSBMode
         rememberedDevices = saved.usbRememberedDevices ?? []
-        microphoneOn = saved.allowsMicrophone
+        microphoneStaysOn = saved.keepsMicrophoneOn
     }
 
     // MARK: - Save Settings
@@ -352,7 +353,7 @@ struct SettingsView: View {
         Task { @MainActor in
             // MICROPHONE: macOS's permission comes first, before the disk
             // grows, so a refusal really does mean nothing was saved.
-            if microphoneOn && !saved.allowsMicrophone {
+            if microphoneStaysOn && !saved.keepsMicrophoneOn {
                 let granted = await MicrophoneAccess.request()
                 if !granted {
                     let message = "Nothing was saved. " + MicrophoneAccess.blockedMessage(
@@ -388,14 +389,14 @@ struct SettingsView: View {
             }
             updated.usbMode = usbMode.rawValue
             updated.usbRememberedDevices = rememberedDevices.isEmpty ? nil : rememberedDevices
-            updated.microphoneEnabled = microphoneOn ? true : nil
+            updated.microphoneStaysOn = microphoneStaysOn ? true : nil
             vmStore.save(updated)
 
             let message: String
             if let growTo {
                 message = savedDiskMessage(growTo)
             } else if isRunning {
-                message = "Settings saved. USB and microphone changes apply right away. Other changes take effect after you restart \(guest)."
+                message = "Settings saved. USB changes apply right away. Other changes take effect after you restart \(guest)."
             } else {
                 message = "Settings saved. Changes take effect the next time you start \(guest)."
             }

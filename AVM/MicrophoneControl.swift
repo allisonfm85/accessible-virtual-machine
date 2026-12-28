@@ -1,0 +1,188 @@
+// MicrophoneControl.swift
+// AVM — Accessible Virtual Machine
+
+import AppKit
+import Carbon.HIToolbox
+import Combine
+
+/// Whether the running guest can use the Mac's microphone right now, and the
+/// two ways to change it (issue 12, decided with Allison 2026-12-27):
+///   - Virtual Machine > Let Windows Use the Microphone, with a checkmark.
+///   - Control-Shift-Command-M, which works from inside Windows too.
+/// Every change is spoken in the system voice, so it's heard with VoiceOver
+/// off and with the keyboard in Windows.
+///
+/// OFF BY DEFAULT, EVERY TIME. The microphone goes off whenever the guest
+/// stops, starts or restarts, unless the user checked "Keep the microphone on
+/// when Windows restarts" in that VM's Settings. When that turns it on, AVM
+/// says so, so it's never on without the user knowing.
+///
+/// THE SHORTCUT: Control-Command-M was the first idea, but Windows receives
+/// that as Control-Windows-M, which opens Magnifier's settings. With Shift
+/// added, no Windows use turned up in Microsoft's lists. It's a Carbon hotkey,
+/// like Control-Command-Escape, so AVM gets it before Windows does. It's
+/// registered only while a VM is running or paused, so other Mac apps have it
+/// the rest of the time. The menu item carries the same shortcut, so the menu
+/// shows it, and so it still says something when nothing is running.
+///
+/// isOn is the one source of truth. VMView passes it to CocoaSpice's
+/// microphone switch. It's only ever true when macOS has given permission.
+final class MicrophoneControl: ObservableObject {
+
+    static let shared = MicrophoneControl()
+
+    @Published private(set) var isOn = false
+
+    /// The VM being followed: set while it's running or paused.
+    private var runningVMID: UUID?
+    private var guest: String { VMManager.currentGuestName }
+
+    /// One press can arrive twice, through the hotkey and the menu.
+    private var lastToggle = Date.distantPast
+    private var askingForPermission = false
+
+    private var hotKeyRef: EventHotKeyRef?
+    private var eventHandlerRef: EventHandlerRef?
+    /// FocusLockManager's is id 1. Each handler acts only on its own id.
+    private let hotKeyID = EventHotKeyID(signature: OSType(0x4156_4D00), id: 2)
+
+    private init() {}
+
+    // MARK: - Turning it on and off
+
+    func toggle() {
+        guard Date().timeIntervalSince(lastToggle) > 0.3 else { return }
+        lastToggle = Date()
+
+        guard runningVMID != nil else {
+            Announcer.shared.announce(
+                "The virtual machine is not running. Start it, then turn the microphone on.",
+                tone: .failure)
+            return
+        }
+        if isOn {
+            turnOff(why: "turned off by the user")
+        } else {
+            Task { await turnOn(why: "turned on by the user") }
+        }
+    }
+
+    private func turnOff(why: String) {
+        guard isOn else { return }
+        isOn = false
+        AVMLog.write("MicrophoneControl: off (\(why))")
+        Announcer.shared.announce("Microphone off", tone: .info)
+    }
+
+    private func turnOn(why: String) async {
+        guard !isOn, !askingForPermission, let vm = runningVMID else { return }
+
+        if MicrophoneAccess.isUndecided {
+            // macOS is about to show its question on the Mac, so the
+            // keyboard has to be on the Mac to answer it.
+            FocusLockManager.shared?.unlock()
+            Announcer.shared.announce(
+                "macOS is asking if AVM can use the microphone. Choose Allow to turn it on.",
+                tone: .info)
+        }
+        askingForPermission = true
+        let granted = await MicrophoneAccess.request()
+        askingForPermission = false
+
+        // The guest may have stopped while the question was open.
+        guard runningVMID == vm else { return }
+        guard granted else {
+            AVMLog.write("MicrophoneControl: stays off (\(why)); macOS permission refused")
+            Announcer.shared.announce(
+                MicrophoneAccess.blockedMessage(guest: guest, next: "Then turn the microphone on again."),
+                tone: .failure)
+            return
+        }
+        isOn = true
+        AVMLog.write("MicrophoneControl: on (\(why))")
+        Announcer.shared.announce("Microphone on", tone: .info)
+    }
+
+    // MARK: - Following the VM
+
+    /// VMManager calls this on every state change.
+    func vmStateChanged(_ state: VMRuntimeState, vmID: UUID?) {
+        switch state {
+        case .running, .paused:
+            guard runningVMID == nil, let vmID else { return }
+            runningVMID = vmID
+            registerHotKey()
+            if keepsOn(vmID) {
+                Task { await turnOn(why: "kept on across restarts") }
+            }
+        case .starting, .stopped, .error:
+            // Silent: AVM already says that the guest stopped.
+            if isOn { AVMLog.write("MicrophoneControl: off (the VM is no longer running)") }
+            isOn = false
+            runningVMID = nil
+            unregisterHotKey()
+        case .stopping:
+            break
+        }
+    }
+
+    /// The guest restarted itself. QEMU keeps running, so no state changes.
+    func guestRestarted() {
+        guard let vmID = runningVMID, !keepsOn(vmID) else { return }
+        turnOff(why: "the guest restarted")
+    }
+
+    /// Read from the saved settings each time, never from a copy.
+    private func keepsOn(_ vmID: UUID) -> Bool {
+        VMStore.shared?.configurations.first(where: { $0.id == vmID })?.keepsMicrophoneOn ?? false
+    }
+
+    // MARK: - Control-Shift-Command-M
+
+    private func registerHotKey() {
+        guard hotKeyRef == nil else { return }
+        var eventType = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        InstallEventHandler(
+            GetApplicationEventTarget(),
+            { _, event, _ -> OSStatus in
+                var pressed = EventHotKeyID()
+                let status = GetEventParameter(
+                    event, EventParamName(kEventParamDirectObject),
+                    EventParamType(typeEventHotKeyID), nil,
+                    MemoryLayout<EventHotKeyID>.size, nil, &pressed)
+                guard status == noErr, pressed.id == 2 else {
+                    return OSStatus(eventNotHandledErr)
+                }
+                DispatchQueue.main.async { MicrophoneControl.shared.toggle() }
+                return noErr
+            },
+            1,
+            &eventType,
+            nil,
+            &eventHandlerRef
+        )
+        let status = RegisterEventHotKey(
+            UInt32(kVK_ANSI_M),
+            UInt32(controlKey) | UInt32(shiftKey) | UInt32(cmdKey),
+            hotKeyID,
+            GetApplicationEventTarget(),
+            0,
+            &hotKeyRef
+        )
+        AVMLog.write("MicrophoneControl: Control-Shift-Command-M \(status == noErr ? "registered" : "NOT registered, status \(status)")")
+    }
+
+    private func unregisterHotKey() {
+        if let ref = hotKeyRef {
+            UnregisterEventHotKey(ref)
+            hotKeyRef = nil
+        }
+        if let handler = eventHandlerRef {
+            RemoveEventHandler(handler)
+            eventHandlerRef = nil
+        }
+    }
+}

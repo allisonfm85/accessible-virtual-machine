@@ -36,6 +36,10 @@ struct AVMApp: App {
     @StateObject private var vmStore = VMStore()
     @StateObject private var focusLock = FocusLockManager()
 
+    /// The microphone switch (issue 12). Observed here so its menu item's
+    /// checkmark stays true.
+    @StateObject private var microphone = MicrophoneControl.shared
+
     /// Sparkle updater (ADDED 2026-08-16). Created at the app root like the
     /// other app-wide objects, but NOT injected into the view tree — no view
     /// reads it; its only consumer is the Check for Updates menu item below.
@@ -311,6 +315,17 @@ struct AVMApp: App {
                     }
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
+
+                Divider()
+
+                // A checkmark item. While Windows is running, the shortcut
+                // arrives through MicrophoneControl's hotkey instead of this
+                // menu; toggle() ignores a double delivery.
+                Toggle("Let \(focusLock.guestName) Use the Microphone", isOn: Binding(
+                    get: { microphone.isOn },
+                    set: { _ in microphone.toggle() }
+                ))
+                .keyboardShortcut("m", modifiers: [.control, .shift, .command])
 
                 // Hidden while the old USB path is off (macOS 27 Debug
                 // builds, Handoff 68).

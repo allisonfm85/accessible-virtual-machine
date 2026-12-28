@@ -320,7 +320,10 @@ final class VMManager: ObservableObject {
     // MARK: Published State
 
     @Published private(set) var state: VMRuntimeState = .stopped {
-        didSet { usbWatcherFollowState() }
+        didSet {
+            usbWatcherFollowState()
+            MicrophoneControl.shared.vmStateChanged(state, vmID: activeConfiguration?.id)
+        }
     }
 
     /// True while AVM itself is starting an Ubuntu VM again after its
@@ -2584,6 +2587,7 @@ final class VMManager: ObservableObject {
             appendConsole("AVM: Guest issued a shutdown.\n")
         case "RESET":
             appendConsole("AVM: VM reset (rebooting).\n")
+            MicrophoneControl.shared.guestRestarted()
         case "POWERDOWN":
             appendConsole("AVM: Guest requested power-down.\n")
         case "SUSPEND":

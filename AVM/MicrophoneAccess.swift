@@ -11,17 +11,19 @@ import AVFoundation
 /// starts recording. Nothing new is needed inside Windows.
 ///
 /// TWO GATES, both closed by default:
-///   1. The VM's own setting (VMConfiguration.microphoneEnabled), off until
-///      the user turns it on.
+///   1. The user's choice (MicrophoneControl), off each time the guest
+///      starts unless its Settings say to keep it on.
 ///   2. macOS's permission, asked for here and nowhere else.
-/// VMView opens CocoaSpice's microphoneEnabled switch only when both are
-/// open. While it is closed, AVM never opens the microphone and the guest
-/// records silence. That also means macOS can never show its permission
-/// question by surprise because a program in Windows started recording.
+/// CocoaSpice's microphoneEnabled switch opens only when both are open. While
+/// it is closed, AVM never opens the microphone and the guest records
+/// silence. That also means macOS can never show its permission question by
+/// surprise because a program in Windows started recording.
 enum MicrophoneAccess {
 
-    static var isAuthorized: Bool {
-        AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+    /// true when macOS hasn't asked the user yet, so request() will show its
+    /// question.
+    static var isUndecided: Bool {
+        AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined
     }
 
     /// Asks macOS the first time. After that macOS remembers the answer and
