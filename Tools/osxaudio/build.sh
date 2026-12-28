@@ -51,7 +51,7 @@ MIN="$(minos "$LIB")"
 case "$MIN" in ""|*" "*) unset MACOSX_DEPLOYMENT_TARGET;; *) export MACOSX_DEPLOYMENT_TARGET="$MIN";; esac
 echo "Building."
 "$NINJA" -C "$SRC/build" sys/osxaudio/libgstosxaudio.a >>"$LOG" 2>&1 || stop "the build failed"
-[ "$OUT" -nt "$FILE" ] || stop "the plugin wasn't rebuilt"
+[ -f "$OUT" ] && [ ! "$FILE" -nt "$OUT" ] || stop "the plugin wasn't rebuilt"
 
 echo "Checking the new plugin against the one AVM uses now."
 problems=""
