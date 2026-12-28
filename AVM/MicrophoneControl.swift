@@ -16,8 +16,9 @@ import Combine
 /// stops, starts or restarts, unless the user checked "Remember whether the
 /// microphone is on when Windows restarts" in that VM's Settings. Then it
 /// comes back the way the user left it: on if it was on, off if it was off.
-/// The box never turns it on by itself. When AVM brings it back on, it says
-/// so, so it's never on without the user knowing.
+/// The box never turns it on by itself. When AVM brings it back on, or it's
+/// still on after the guest restarts, AVM says so, so it's never on without
+/// the user knowing.
 ///
 /// THE SHORTCUT: Control-Command-M was the first idea, but Windows receives
 /// that as Control-Windows-M, which opens Magnifier's settings. With Shift
@@ -42,6 +43,8 @@ final class MicrophoneControl: ObservableObject {
     /// One press can arrive twice, through the hotkey and the menu.
     private var lastToggle = Date.distantPast
     private var askingForPermission = false
+    /// One restart can reset the machine more than once (firmware does).
+    private var lastStillOn = Date.distantPast
 
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
@@ -136,10 +139,17 @@ final class MicrophoneControl: ObservableObject {
     }
 
     /// The guest restarted itself. QEMU keeps running, so no state changes,
-    /// and a remembered microphone simply stays as it is.
+    /// and a remembered microphone stays as it is. If that's on, say so.
     func guestRestarted() {
-        guard let vmID = runningVMID, !remembers(vmID) else { return }
-        turnOff(why: "the guest restarted")
+        guard isOn, let vmID = runningVMID else { return }
+        guard remembers(vmID) else {
+            turnOff(why: "the guest restarted")
+            return
+        }
+        AVMLog.write("MicrophoneControl: still on after the guest restarted")
+        guard Date().timeIntervalSince(lastStillOn) > 30 else { return }
+        lastStillOn = Date()
+        Announcer.shared.announce("Microphone still on", tone: .info)
     }
 
     /// Read from the saved settings each time, never from a copy.
