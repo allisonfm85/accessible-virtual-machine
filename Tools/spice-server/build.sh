@@ -22,6 +22,13 @@ stop() {
 }
 names() { otool -L "$1" | tail -n +3 | awk '{print $1}'; }
 minos() { otool -l "$1" | awk '/minos/{print $2; exit}'; }
+# The sysroot has symlinks such as libglib-2.0.dylib -> libglib-2.0.0.dylib,
+# so libraries are compared by the real file's name.
+real() {
+    local b; b="$(basename "$1")"
+    while [ -L "$SYS/lib/$b" ]; do b="$(basename "$(readlink "$SYS/lib/$b")")"; done
+    echo "$b"
+}
 uuid()  { otool -l "$1" | awk '/uuid/{print $2; exit}'; }
 
 mkdir -p "$WORK" "$BACKUP" && cd "$WORK" || stop "could not make $WORK"
@@ -69,14 +76,17 @@ NEW="$WORK/$(basename "$LIB")"
 cp -L "out/$TARGET" "$NEW" || stop "the built library is missing"
 
 echo "Checking the new library against the original."
+problems=""
+problem() { problems="$problems
+- $1"; }
 ID="$(otool -D "$REF" | tail -1)"
 install_name_tool -id "$ID" "$NEW" >>"$LOG" 2>&1 || stop "could not set the library's name"
 for dep in $(names "$NEW"); do
     match=""
     for old in $(names "$REF"); do
-        [ "$(basename "$old")" = "$(basename "$dep")" ] && match="$old"
+        [ "$(real "$old")" = "$(real "$dep")" ] && match="$old"
     done
-    [ -n "$match" ] || stop "the new library needs $dep, which the original doesn't"
+    [ -n "$match" ] || { problem "it needs $dep, which the original doesn't"; continue; }
     [ "$match" = "$dep" ] || install_name_tool -change "$dep" "$match" "$NEW" >>"$LOG" 2>&1 || stop "could not correct the path of $dep"
 done
 for rpath in $(otool -l "$NEW" | awk '/LC_RPATH/{f=1} f&&/ path /{print $2; f=0}'); do
@@ -85,13 +95,19 @@ done
 nm -gU "$REF" | awk '{print $NF}' | sort -u > exports-old.txt
 nm -gU "$NEW" | awk '{print $NF}' | sort -u > exports-new.txt
 missing="$(comm -23 exports-old.txt exports-new.txt)"
-[ -z "$missing" ] || stop "functions are missing from the new library: $(echo $missing)"
+[ -z "$missing" ] || problem "functions are missing from it: $(echo $missing)"
 nm -gu "$REF" | awk '{print $NF}' | sort -u > imports-old.txt
 nm -gu "$NEW" | awk '{print $NF}' | sort -u > imports-new.txt
 extra="$(comm -13 imports-old.txt imports-new.txt | grep -vxE '_bzero|_mem(set|cpy|move|cmp|set_pattern16)|___(memcpy|memmove|memset|snprintf|strcpy|strncpy|vsnprintf)_chk|___stack_chk_(fail|guard)')"
-[ -z "$extra" ] || stop "the new library asks macOS for things the original doesn't: $(echo $extra)"
-[ "$(minos "$NEW")" = "$MIN" ] || stop "the new library is for macOS $(minos "$NEW"), not $MIN"
-[ "$(otool -L "$NEW" | sed -n 2p | sed 's/.*(//')" = "$(otool -L "$REF" | sed -n 2p | sed 's/.*(//')" ] || stop "the library's version numbers differ"
+[ -z "$extra" ] || problem "it asks for things the original doesn't: $(echo $extra)"
+[ "$(minos "$NEW")" = "$MIN" ] || problem "it's for macOS $(minos "$NEW"), not $MIN"
+[ "$(otool -L "$NEW" | sed -n 2p | sed 's/.*(//')" = "$(otool -L "$REF" | sed -n 2p | sed 's/.*(//')" ] || problem "its version numbers differ"
+if [ -n "$problems" ]; then
+    echo "STOPPED: the new library doesn't match the original:$problems"
+    echo "--- what the original needs:"; names "$REF"
+    echo "The sysroot was not changed."
+    exit 1
+fi
 codesign --force --sign - "$NEW" >>"$LOG" 2>&1 || stop "could not sign the new library"
 
 cp "$NEW" "$LIB" || { echo "STOPPED: could not copy the library into the sysroot. The original is at $REF"; exit 1; }
